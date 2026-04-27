@@ -14,6 +14,18 @@ import sys
 import urllib.error
 import urllib.request
 
+# === PLANB_PROXY_AUTH 自动注入（v0.6.6 修复 urllib 不解析 inline BasicAuth）===
+import urllib.request as _planb_ur
+_planb_orig_request = _planb_ur.Request
+def _planb_request(*a, **kw):
+    _r = _planb_orig_request(*a, **kw)
+    _auth = os.environ.get("PLANB_PROXY_AUTH")
+    if _auth:
+        _r.add_header("Authorization", _auth)
+    return _r
+_planb_ur.Request = _planb_request
+# === end PLANB_PROXY_AUTH ===
+
 
 _TABLES = ["champions", "challenges", "patches", "borrow_rules", "monthly_reports"]
 
