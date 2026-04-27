@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""bitable-sync skill 入口。
+
+仅负责"把 db 数据导出为飞书 bitable 可吞的 JSON"——把 JSON 吐给龙虾，
+让龙虾通过飞书 CLI（已内置 base:* 权限）批量调用 create_records。
+本脚本不直接调飞书 API，避免维护两套凭证。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+
+_TABLES = ["champions", "challenges", "patches", "borrow_rules", "monthly_reports"]
+
+
+def _backend() -> str:
+    url = os.environ.get("PLANB_BACKEND_URL")
+    if not url:
+        print("错误：环境变量 PLANB_BACKEND_URL 未设置", file=sys.stderr)
+        sys.exit(2)
+    return url.rstrip("/")
+
+
+def _http_get(path: str) -> dict:
+    req = urllib.request.Request(f"{_backend()}{path}")
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        return {"_http_error": e.code, "_detail": e.read().decode("utf-8", errors="replace")}
+    except urllib.error.URLError as e:
+        return {"_http_error": -1, "_detail": str(e.reason)}
+
+
+def _http_post(path: str, body: dict) -> dict:
+    data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        f"{_backend()}{path}", data=data, method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        return {"_http_error": e.code, "_detail": e.read().decode("utf-8", errors="replace")}
+    except urllib.error.URLError as e:
+        return {"_http_error": -1, "_detail": str(e.reason)}
+
+
+def cmd_init_tables(args):
+    """输出一份"应建什么字段"的清单，让龙虾用飞书 CLI 建表。"""
+    if not args.app_token:
+        print("错误：init-tables 需要 --app_token", file=sys.stderr)
+        sys.exit(2)
+    schema = {
+        "champions": [
+            {"field_name": "snapshot_id", "type": "Text"},
+            {"field_name": "position_id", "type": "Text"},
+            {"field_name": "year", "type": "Number"},
+            {"field_name": "month", "type": "Number"},
+            {"field_name": "boss_account_id", "type": "Text"},
+            {"field_name": "valid_contact_rate", "type": "Text"},
+            {"field_name": "captured_at", "type": "DateTime"},
+        ],
+        "patches": [
+            {"field_name": "application_id", "type": "Text"},
+            {"field_name": "utterance", "type": "MultilineText"},
+            {"field_name": "patch_json", "type": "MultilineText"},
+            {"field_name": "status", "type": "SingleSelect"},
+            {"field_name": "reviewer_id", "type": "Text"},
+            {"field_name": "created_at", "type": "DateTime"},
+        ],
+        "borrow_rules": [
+            {"field_name": "feature_key", "type": "Text"},
+            {"field_name": "scope", "type": "SingleSelect"},
+            {"field_name": "rationale", "type": "MultilineText"},
+            {"field_name": "position_id", "type": "Text"},
+            {"field_name": "is_disabled", "type": "Checkbox"},
+            {"field_name": "created_at", "type": "DateTime"},
+        ],
+        "challenges": [
+            {"field_name": "experiment_id", "type": "Text"},
+            {"field_name": "champion_boss_account_id", "type": "Text"},
+            {"field_name": "position_id", "type": "Text"},
+            {"field_name": "status", "type": "SingleSelect"},
+            {"field_name": "verdict", "type": "SingleSelect"},
+            {"field_name": "delta_pct", "type": "Number"},
+            {"field_name": "launched_at", "type": "DateTime"},
+        ],
+        "monthly_reports": [
+            {"field_name": "year_month", "type": "Text"},
+            {"field_name": "summary_markdown", "type": "MultilineText"},
+            {"field_name": "patch_count", "type": "Number"},
+            {"field_name": "borrow_rules_added", "type": "Number"},
+            {"field_name": "champion_snapshot_count", "type": "Number"},
+            {"field_name": "roi_summary", "type": "Text"},
+        ],
+    }
+    print(json.dumps({
+        "app_token": args.app_token,
+        "_instruction": (
+            "请龙虾用飞书 CLI 在该 app_token 多维表格里建以下 5 张表，"
+            "字段按下面 schema 创建。已存在的表跳过。"
+        ),
+        "tables": schema,
+    }, ensure_ascii=False, indent=2))
+
+
+def cmd_snapshot(args):
+    """取 5 张表的 db 数据吐 JSON 给龙虾批量写飞书。"""
+    if not args.app_token:
+        print("错误：snapshot 需要 --app_token", file=sys.stderr)
+        sys.exit(2)
+    out = {"app_token": args.app_token, "tables": {}, "_errors": []}
+    for t in _TABLES:
+        resp = _http_get(f"/api/chief/db-export?table={t}")
+        if "_http_error" in resp:
+            out["_errors"].append({"table": t, "error": resp})
+            continue
+        out["tables"][t] = resp.get("rows", [])
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+
+
+def cmd_schedule_daily(args):
+    """配定时任务（v0.6 §3.5.2）。"""
+    if not args.app_token or not args.cron:
+        print("错误：schedule-daily 需要 --app_token + --cron（形如 '0 9 * * *'）", file=sys.stderr)
+        sys.exit(2)
+    payload = {"app_token": args.app_token, "cron": args.cron, "tables": _TABLES}
+    out = _http_post("/api/chief/bitable-sync/schedule", payload)
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+
+
+def main() -> int:
+    p = argparse.ArgumentParser()
+    p.add_argument("--action", required=True,
+                   choices=["init-tables", "snapshot-db-to-bitable", "schedule-daily"])
+    p.add_argument("--app_token", help="飞书多维表格 app_token")
+    p.add_argument("--cron", help="定时表达式（如 '0 9 * * *'）")
+    args = p.parse_args()
+
+    if args.action == "init-tables":
+        cmd_init_tables(args)
+    elif args.action == "snapshot-db-to-bitable":
+        cmd_snapshot(args)
+    elif args.action == "schedule-daily":
+        cmd_schedule_daily(args)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
