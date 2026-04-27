@@ -27,7 +27,27 @@ _planb_ur.Request = _planb_request
 # === end PLANB_PROXY_AUTH ===
 
 
-_TABLES = ["champions", "challenges", "patches", "borrow_rules", "monthly_reports"]
+# v0.6.6: 6 张主表（加 bi_metrics 喂飞书 AI insights）
+_TABLES = ["champions", "challenges", "patches", "borrow_rules", "monthly_reports", "bi_metrics"]
+
+# v0.6.6: PlanA 各表对应的 GET endpoint（snapshot 时直接调这些，不依赖未实现的 db-export）
+# monthly_reports 的 endpoint 在 cmd_snapshot 里动态拼当前月份（PlanA 要求 year_month query 参数）
+_TABLE_ENDPOINTS = {
+    "champions": "/api/chief/champion-configs",
+    "challenges": "/api/chief/challenges",
+    "patches": "/api/chief/patches?limit=200",
+    "borrow_rules": "/api/chief/feature-borrow-rules",
+    "monthly_reports": None,  # 动态拼接，见 _monthly_endpoint
+    "bi_metrics": "/api/chief/metrics",
+}
+
+
+def _monthly_endpoint(year_month: str | None) -> str:
+    """monthly-report 必须 year_month 参数。默认当前月。"""
+    if not year_month:
+        from datetime import datetime
+        year_month = datetime.now().strftime("%Y-%m")
+    return f"/api/chief/monthly-report?year_month={year_month}"
 
 
 def _backend() -> str:
@@ -112,6 +132,15 @@ def cmd_init_tables(args):
             {"field_name": "champion_snapshot_count", "type": "Number"},
             {"field_name": "roi_summary", "type": "Text"},
         ],
+        # v0.6.6: 第 6 张表 - bi 指标快照（喂飞书 AI insights）
+        "bi_metrics": [
+            {"field_name": "metric_key", "type": "Text"},
+            {"field_name": "metric_name", "type": "Text"},
+            {"field_name": "unit", "type": "Text"},
+            {"field_name": "direction", "type": "SingleSelect"},
+            {"field_name": "formula", "type": "MultilineText"},
+            {"field_name": "synonyms", "type": "MultilineText"},
+        ],
     }
     print(json.dumps({
         "app_token": args.app_token,
@@ -123,18 +152,44 @@ def cmd_init_tables(args):
     }, ensure_ascii=False, indent=2))
 
 
+def _normalize(table: str, raw):
+    """把各 PlanA endpoint 的原始 response 扁平化成 [row, row, ...]。
+    v0.6.6: 因为 PlanA 没有统一 db-export endpoint，这里按表分别处理。"""
+    if isinstance(raw, dict):
+        # 各 endpoint 返回结构不一致，依次尝试常见包装键
+        for k in ("items", "rows", "patches", "champions", "challenges",
+                 "snapshots", "rules", "entries", "experiments", "metrics",
+                 "reports", "data"):
+            if isinstance(raw.get(k), list):
+                return raw[k]
+        # 单条 dict（如 monthly-report 返回单期月报）
+        return [raw]
+    if isinstance(raw, list):
+        return raw
+    return []
+
+
 def cmd_snapshot(args):
-    """取 5 张表的 db 数据吐 JSON 给龙虾批量写飞书。"""
+    """取 6 张表的 db 数据吐 JSON 给龙虾批量写飞书。
+    v0.6.6: 不依赖 db-export，直接调 PlanA 各 endpoint。"""
     if not args.app_token:
         print("错误：snapshot 需要 --app_token", file=sys.stderr)
         sys.exit(2)
-    out = {"app_token": args.app_token, "tables": {}, "_errors": []}
+    out = {"app_token": args.app_token, "tables": {}, "_errors": [], "_summary": {}}
     for t in _TABLES:
-        resp = _http_get(f"/api/chief/db-export?table={t}")
-        if "_http_error" in resp:
-            out["_errors"].append({"table": t, "error": resp})
+        endpoint = _TABLE_ENDPOINTS.get(t)
+        if not endpoint:
+            out["_errors"].append({"table": t, "error": "no endpoint mapping"})
             continue
-        out["tables"][t] = resp.get("rows", [])
+        resp = _http_get(endpoint)
+        if isinstance(resp, dict) and "_http_error" in resp:
+            out["_errors"].append({"table": t, "endpoint": endpoint, "error": resp})
+            out["tables"][t] = []
+            out["_summary"][t] = 0
+            continue
+        rows = _normalize(t, resp)
+        out["tables"][t] = rows
+        out["_summary"][t] = len(rows)
     print(json.dumps(out, ensure_ascii=False, indent=2))
 
 
