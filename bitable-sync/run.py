@@ -177,9 +177,14 @@ def cmd_snapshot(args):
         sys.exit(2)
     out = {"app_token": args.app_token, "tables": {}, "_errors": [], "_summary": {}}
     for t in _TABLES:
-        endpoint = _TABLE_ENDPOINTS.get(t)
+        # monthly_reports 需要动态拼当前月（PlanA 强制 query 参数）
+        if t == "monthly_reports":
+            endpoint = _monthly_endpoint(getattr(args, "year_month", None))
+        else:
+            endpoint = _TABLE_ENDPOINTS.get(t)
         if not endpoint:
             out["_errors"].append({"table": t, "error": "no endpoint mapping"})
+            out["_summary"][t] = 0
             continue
         resp = _http_get(endpoint)
         if isinstance(resp, dict) and "_http_error" in resp:
@@ -209,6 +214,7 @@ def main() -> int:
                    choices=["init-tables", "snapshot-db-to-bitable", "schedule-daily"])
     p.add_argument("--app_token", help="飞书多维表格 app_token")
     p.add_argument("--cron", help="定时表达式（如 '0 9 * * *'）")
+    p.add_argument("--year_month", help="snapshot 的 monthly_reports 取哪一月（YYYY-MM，默认当月）")
     args = p.parse_args()
 
     if args.action == "init-tables":
