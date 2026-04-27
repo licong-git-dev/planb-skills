@@ -58,7 +58,7 @@ def cmd_modify(args):
         "patch": json.loads(args.patch) if args.patch else {},
         "utterance": args.utterance,
         "accounts": json.loads(args.accounts) if args.accounts else [],
-        "reviewer_id": args.reviewer_id or "licong-clone",
+        "reviewer_id": args.reviewer_id or "chief-intel-seeker",
     }
     out = _http("POST", "/api/chief/patches", payload)
     print(json.dumps(out, ensure_ascii=False, indent=2))

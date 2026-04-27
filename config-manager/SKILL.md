@@ -80,4 +80,4 @@ blast_radius_preview() → publish (compliance verdict=block 时硬阻断)
 > 审核员：'XX 公司' 'YY 岗位' 用的什么话术？
 > Skill：script-config-query company_id=XX position_id=YY
 >   → 返回该范围所有账号的 greet_script / reply_script / FAQ / custom_context 模板
->   → 关联 bi-query.metric 拿成功率（"招呼线索录入率"等）→ 龙虾 B 综合给出建议
+>   → 关联 bi-query.metric 拿成功率（"招呼线索录入率"等）→ 首席智寻官综合给出建议

@@ -22,6 +22,6 @@ metadata:
 
 ## 行为契约
 
-- 龙虾 B 在生成下一轮 modify_config 前**必须**先查 should-change-angle
+- 首席智寻官在生成下一轮 modify_config 前**必须**先查 should-change-angle
 - 命中时 prompt 注入"该换思路了"，避免反复推同款
 - v0.5 §5.4 链路：每次 bitable_suggestion 执行结束都要 log

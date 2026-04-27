@@ -1,6 +1,6 @@
 ---
 name: chief-context
-description: 龙虾 B 的上下文 / 记忆 / 角色管理 skill —— recall / save memory + 取 persona。复用 PlanA memory_palace_store + chief_persona。
+description: 首席智寻官的上下文 / 记忆 / 角色管理 skill —— recall / save memory + 取 persona。复用 PlanA memory_palace_store + chief_persona。v0.6 单龙虾架构下专用。
 version: 0.4.0
 metadata:
   openclaw:
@@ -10,7 +10,7 @@ metadata:
     emoji: "🧠"
 ---
 
-# chief-context · 龙虾上下文 skill
+# chief-context · 首席智寻官上下文 skill
 
 ## actions
 
